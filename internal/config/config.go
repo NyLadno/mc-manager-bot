@@ -10,21 +10,21 @@ import (
 type Config struct {
 	DiscordToken string
 }
-
-func NewConfig() (Config, error) {
+//получаем токен
+func NewConfig() (string, error) {
 	err := godotenv.Load()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Config{}, err
+		return "", err
 	}
 
 	apiKey := os.Getenv("DISCORD_TOKEN")
 	if apiKey == "" {
-		return Config{}, errors.New("Нету DISCORD_TOKEN")
+		return "", errors.New("Нету DISCORD_TOKEN")
 	}
 
 	newConfig := Config{
 		DiscordToken: apiKey,
 	}
 
-	return newConfig, nil
+	return newConfig.DiscordToken, nil
 }

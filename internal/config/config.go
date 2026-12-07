@@ -3,13 +3,14 @@ package config
 import (
 	"errors"
 	"os"
-
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
 	DiscordToken string
 }
+
+
 //получаем токен
 func NewConfig() (string, error) {
 	err := godotenv.Load()

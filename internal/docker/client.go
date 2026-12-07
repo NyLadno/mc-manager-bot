@@ -44,3 +44,23 @@ func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.Se
 		IsRunning: info.Container.State.Running,
 	}, nil
 }
+
+func (c *Client) Start(ctx context.Context, containerName string) error {
+	_, err := c.cli.ContainerStart(ctx, containerName, client.ContainerStartOptions{})
+	if err != nil {
+		return fmt.Errorf("Ошибка при запуске контейнера %v", err)
+	}
+
+	return nil
+}
+func (c *Client) Stop(ctx context.Context, containerName string) error {
+	timeOut := 60
+
+	_, err := c.cli.ContainerStop(ctx, containerName, client.ContainerStopOptions{Timeout: &timeOut})
+	if err != nil {
+		return fmt.Errorf("Ошибка при остановке контейнера %v", err)
+	}
+
+	return nil
+}
+

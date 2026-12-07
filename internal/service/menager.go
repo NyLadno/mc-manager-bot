@@ -1,0 +1,61 @@
+package service
+
+import (
+	"github.com/NyLadno/mc-manager-bot/internal/domain"
+	"context"
+	"fmt"
+)
+
+type ServerService struct {
+	docker domain.ContainerManager
+}
+
+func New(docker domain.ContainerManager) *ServerService {
+	return &ServerService{docker: docker}
+}
+
+func (s *ServerService) GetStatus(ctx context.Context, containerName string) (domain.ServerStatus, error) {
+	info, err := s.docker.GetStatus(ctx, containerName)
+	if err != nil {
+		return domain.ServerStatus{}, fmt.Errorf("Ошибка при получении статуса контейнера %w", err)
+	}
+
+	return info, nil
+}
+
+func (s *ServerService) StartServer(ctx context.Context, containerName string) error {
+	status, err := s.docker.GetStatus(ctx, containerName)
+	if err != nil {
+		return fmt.Errorf("Статус %v", err)
+	}
+
+	if status.IsRunning == true{
+		return fmt.Errorf("Контейер %v уже запущен", containerName)
+	} 
+
+	err = s.docker.Start(ctx, containerName)
+	if err != nil {
+		return fmt.Errorf("Ошибка при запуске контейнера %v", err)
+	}
+
+
+	return nil
+}
+
+func (s *ServerService) StopServer(ctx context.Context, containerName string) error {
+	status, err := s.docker.GetStatus(ctx, containerName)
+	if err != nil {
+		return fmt.Errorf("Статус %v", err)
+	}
+
+	if status.IsRunning == false{
+		return fmt.Errorf("Контейер %v уже остановлен", containerName)
+	}
+
+	err = s.docker.Stop(ctx, containerName)
+	if err != nil {
+		return fmt.Errorf("Ошибка при запуске контейнера %v", err)
+	}
+
+	return nil
+}

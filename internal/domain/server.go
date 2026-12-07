@@ -10,4 +10,6 @@ type ServerStatus struct {
 
 type ContainerManager interface {
 	GetStatus(ctx context.Context, containerName string) (ServerStatus, error)
+	Start(ctx context.Context, containerName string) error
+	Stop(ctx context.Context, containerName string) error
 }

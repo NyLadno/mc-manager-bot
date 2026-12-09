@@ -3,29 +3,33 @@ package config
 import (
 	"errors"
 	"os"
+
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
 	DiscordToken string
+	GuildID      string
 }
 
-
-//получаем токен
-func NewConfig() (string, error) {
+func New() (Config, error) {
 	err := godotenv.Load()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return Config{}, err
 	}
 
-	apiKey := os.Getenv("DISCORD_TOKEN")
-	if apiKey == "" {
-		return "", errors.New("Нету DISCORD_TOKEN")
+	token := os.Getenv("DISCORD_TOKEN")
+	if token == "" {
+		return Config{}, errors.New("не задан DISCORD_TOKEN в окружении")
 	}
 
-	newConfig := Config{
-		DiscordToken: apiKey,
+	guildID := os.Getenv("DISCORD_ID_GUILD")
+	if guildID == "" {
+		return Config{}, errors.New("не задан DISCORD_ID_GUILD в окружении")
 	}
 
-	return newConfig.DiscordToken, nil
+	return Config{
+		DiscordToken: token,
+		GuildID:      guildID,
+	}, nil
 }

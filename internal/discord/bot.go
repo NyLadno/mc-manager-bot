@@ -21,12 +21,11 @@ func New(token string, srv *service.ServerService, guildID string) (*Bot, error)
 		return &Bot{}, fmt.Errorf("Ошибка при инициализции бота: %v", err)
 	}
 
-	//обязательно загрузить в env id группы из дискорд и зпихунть его сюда (на маке нету env)
 	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
 }
 
 // пока пустой
-func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {}
+//func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {}
 
 func (b *Bot) Start() error {
 	b.session.AddHandler(b.onInteractionCreate)
@@ -46,7 +45,6 @@ func (b *Bot) Start() error {
 
 	return nil
 }
-
 
 func (b *Bot) Stop() error {
 	if b.session.State.User != nil {

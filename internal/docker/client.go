@@ -25,6 +25,30 @@ func (c *Client) Close() error {
 	return c.cli.Close()
 }
 
+func (c *Client) List(ctx context.Context) ([]domain.ServerStatus, error) {
+	list, err := c.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+
+	srevers := []domain.ServerStatus{}
+
+
+	for _, item := range list.Items {
+		name := ""
+		if len(item.Names) > 0 {
+			name = strings.TrimPrefix(item.Names[0], "/")
+		}
+		srevers = append(srevers, domain.ServerStatus{
+			Name:      name,
+			Status:    item.Status,
+			IsRunning: item.State == "running",
+		})
+	}
+
+	return srevers, nil
+}
+
 func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.ServerStatus, error) {
 	info, err := c.cli.ContainerInspect(ctx, containerName, client.ContainerInspectOptions{
 		Size: false,
@@ -63,4 +87,3 @@ func (c *Client) Stop(ctx context.Context, containerName string) error {
 
 	return nil
 }
-

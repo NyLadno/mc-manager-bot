@@ -24,9 +24,6 @@ func New(token string, srv *service.ServerService, guildID string) (*Bot, error)
 	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
 }
 
-// пока пустой
-//func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {}
-
 func (b *Bot) Start() error {
 	b.session.AddHandler(b.onInteractionCreate)
 

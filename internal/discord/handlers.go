@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/NyLadno/mc-manager-bot/internal/service"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -15,10 +17,81 @@ const (
 )
 
 func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionApplicationCommand {
+	switch i.Type {
+	case discordgo.InteractionApplicationCommandAutocomplete:
+		b.handleAutocomplete(s, i)
+	case discordgo.InteractionApplicationCommand:
+		b.handleCommand(s, i)
+	}
+}
+
+func (b *Bot) handleAutocomplete(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	data := i.ApplicationCommandData()
+
+	var filter service.ServerFilter
+	switch data.Name {
+	case "start":
+		filter = service.FilterStopped
+	case "stop":
+		filter = service.FilterRunning
+	default:
+		filter = service.FilterAll
+	}
+
+	var typed string
+	if len(data.Options) > 0 {
+		typed = strings.ToLower(data.Options[0].StringValue())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	servers, err := b.service.ListServers(ctx, filter)
+	if err != nil {
+		log.Printf("Ошибка автодополнения: %v", err)
 		return
 	}
 
+	choices := make([]*discordgo.ApplicationCommandOptionChoice, 0, len(servers))
+	for _, srv := range servers {
+		if srv.Name == "" {
+			continue
+		}
+		if typed != "" && !strings.Contains(strings.ToLower(srv.Name), typed) {
+			continue
+		}
+
+		label := srv.Name
+		if filter == service.FilterAll {
+			if srv.IsRunning {
+				label = fmt.Sprintf("%s [ON]", srv.Name)
+			} else {
+				label = fmt.Sprintf("%s [OFF]", srv.Name)
+			}
+		}
+
+		choices = append(choices, &discordgo.ApplicationCommandOptionChoice{
+			Name:  label,
+			Value: srv.Name,
+		})
+
+		if len(choices) == 25 {
+			break
+		}
+	}
+
+	err = s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionApplicationCommandAutocompleteResult,
+		Data: &discordgo.InteractionResponseData{
+			Choices: choices,
+		},
+	})
+	if err != nil {
+		log.Printf("Не удалось отправить варианты автодополнения: %v", err)
+	}
+}
+
+func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 	})
@@ -38,7 +111,6 @@ func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.Interaction
 
 	var embed *discordgo.MessageEmbed
 
-	// 2. Вызываем нужный метод сервиса
 	switch data.Name {
 	case "start":
 		if err := b.service.StartServer(ctx, serverName); err != nil {

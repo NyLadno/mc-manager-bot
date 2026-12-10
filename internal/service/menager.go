@@ -1,14 +1,23 @@
 package service
 
 import (
-	"github.com/NyLadno/mc-manager-bot/internal/domain"
 	"context"
 	"fmt"
+
+	"github.com/NyLadno/mc-manager-bot/internal/domain"
 )
 
 type ServerService struct {
 	docker domain.ContainerManager
 }
+
+type ServerFilter int
+
+const (
+	FilterAll = iota
+	FilterRunning
+	FilterStopped
+)
 
 func New(docker domain.ContainerManager) *ServerService {
 	return &ServerService{docker: docker}
@@ -29,15 +38,14 @@ func (s *ServerService) StartServer(ctx context.Context, containerName string) e
 		return fmt.Errorf("Статус %v", err)
 	}
 
-	if status.IsRunning == true{
+	if status.IsRunning == true {
 		return fmt.Errorf("Контейер %v уже запущен", containerName)
-	} 
+	}
 
 	err = s.docker.Start(ctx, containerName)
 	if err != nil {
 		return fmt.Errorf("Ошибка при запуске контейнера %v", err)
 	}
-
 
 	return nil
 }
@@ -48,7 +56,7 @@ func (s *ServerService) StopServer(ctx context.Context, containerName string) er
 		return fmt.Errorf("Статус %v", err)
 	}
 
-	if status.IsRunning == false{
+	if status.IsRunning == false {
 		return fmt.Errorf("Контейер %v уже остановлен", containerName)
 	}
 
@@ -58,4 +66,26 @@ func (s *ServerService) StopServer(ctx context.Context, containerName string) er
 	}
 
 	return nil
+}
+
+func (s *ServerService) ListServers(ctx context.Context, filter ServerFilter) ([]domain.ServerStatus, error) {
+	list, err := s.docker.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка при получении списка: %w", err)
+	}
+
+	if filter == FilterAll {
+		return list, nil
+	}
+
+	filtred := []domain.ServerStatus{}
+	for _, srv := range list {
+		if filter == FilterRunning && srv.IsRunning {
+			filtred = append(filtred, srv)
+		} else if filter == FilterStopped && !srv.IsRunning {
+			filtred = append(filtred, srv)
+		}
+	}
+
+	return filtred, nil
 }

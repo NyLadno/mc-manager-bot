@@ -2,8 +2,10 @@ package discord
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,14 @@ const (
 	colorGreen = 0x2ecc71
 	colorRed   = 0xe74c3c
 )
+
+func (b *Bot) hasAdminRole(i *discordgo.InteractionCreate) bool {
+	if i.Member == nil || !(slices.Contains(i.Member.Roles, b.adminID)) {
+		return false
+	}
+
+	return true
+}
 
 func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	switch i.Type {
@@ -105,6 +115,22 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 		return
 	}
 	serverName := data.Options[0].StringValue()
+
+	if (data.Name == "start" || data.Name == "stop") && !b.hasAdminRole(i) {
+		err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseChannelMessageWithSource,
+			Data: &discordgo.InteractionResponseData{
+				Flags: discordgo.MessageFlagsEphemeral,
+				Embeds: []*discordgo.MessageEmbed{
+					errorEmbed("Доступ запрещён", errors.New("у вас нет роли для управления серверами")),
+				},
+			},
+		})
+		if err != nil {
+			log.Printf("Ошибка при отправке отказа в доступе: %v", err)
+		}
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()

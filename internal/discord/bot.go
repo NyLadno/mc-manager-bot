@@ -11,17 +11,18 @@ type Bot struct {
 	session            *discordgo.Session
 	service            *service.ServerService
 	guildID            string
+	adminID            string
 	commands           []*discordgo.ApplicationCommand
 	registeredCommands []*discordgo.ApplicationCommand
 }
 
-func New(token string, srv *service.ServerService, guildID string) (*Bot, error) {
+func New(token string, srv *service.ServerService, guildID string, adminID string) (*Bot, error) {
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {
 		return &Bot{}, fmt.Errorf("Ошибка при инициализции бота: %v", err)
 	}
 
-	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
+	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand(), adminID: adminID}, nil
 }
 
 func (b *Bot) Start() error {

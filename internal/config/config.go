@@ -8,9 +8,8 @@ import (
 )
 
 type Config struct {
-	DiscordToken  string
-	GuildID       string
-	ADMIN_ROLE_ID string
+	DiscordToken string
+	GuildID      string
 }
 
 func New() (Config, error) {
@@ -29,14 +28,8 @@ func New() (Config, error) {
 		return Config{}, errors.New("нету DISCORD_ID_GUILD")
 	}
 
-	adminID := os.Getenv("ADMIN_ROLE_ID")
-	if adminID == "" {
-		return Config{}, errors.New("нету DISCORD_ID_GUILD")
-	}
-
 	return Config{
-		DiscordToken:  token,
-		GuildID:       guildID,
-		ADMIN_ROLE_ID: adminID,
+		DiscordToken: token,
+		GuildID:      guildID,
 	}, nil
 }

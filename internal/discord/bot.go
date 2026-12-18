@@ -11,18 +11,17 @@ type Bot struct {
 	session            *discordgo.Session
 	service            *service.ServerService
 	guildID            string
-	adminID            string
 	commands           []*discordgo.ApplicationCommand
 	registeredCommands []*discordgo.ApplicationCommand
 }
 
-func New(token string, srv *service.ServerService, guildID string, adminID string) (*Bot, error) {
+func New(token string, srv *service.ServerService, guildID string) (*Bot, error) {
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {
-		return &Bot{}, fmt.Errorf("Ошибка при инициализции бота: %v", err)
+		return &Bot{}, fmt.Errorf("Не удалось создать бота: %v", err)
 	}
 
-	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand(), adminID: adminID}, nil
+	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
 }
 
 func (b *Bot) Start() error {
@@ -30,7 +29,7 @@ func (b *Bot) Start() error {
 
 	err := b.session.Open()
 	if err != nil {
-		return fmt.Errorf("ошибка при открытии websocket-сессии: %v", err)
+		return fmt.Errorf("не удалось подключиться к Discord: %v", err)
 	}
 
 	for _, cmd := range b.commands {
@@ -56,7 +55,7 @@ func (b *Bot) Stop() error {
 
 	err := b.session.Close()
 	if err != nil {
-		return fmt.Errorf("ошибка при закрытии websocket-сессии: %v", err)
+		return fmt.Errorf("не удалось отключиться от Discord: %v", err)
 	}
 	return nil
 }

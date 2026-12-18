@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,14 +16,6 @@ const (
 	colorGreen = 0x2ecc71
 	colorRed   = 0xe74c3c
 )
-
-func (b *Bot) hasAdminRole(i *discordgo.InteractionCreate) bool {
-	if i.Member == nil || !(slices.Contains(i.Member.Roles, b.adminID)) {
-		return false
-	}
-
-	return true
-}
 
 func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	switch i.Type {
@@ -58,7 +49,7 @@ func (b *Bot) handleAutocomplete(s *discordgo.Session, i *discordgo.InteractionC
 
 	servers, err := b.service.ListServers(ctx, filter)
 	if err != nil {
-		log.Printf("Ошибка автодополнения: %v", err)
+		log.Printf("Не удалось получить список серверов: %v", err)
 		return
 	}
 
@@ -97,32 +88,29 @@ func (b *Bot) handleAutocomplete(s *discordgo.Session, i *discordgo.InteractionC
 		},
 	})
 	if err != nil {
-		log.Printf("Не удалось отправить варианты автодополнения: %v", err)
+		log.Printf("Не удалось отправить список серверов: %v", err)
 	}
 }
 
 func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
-	})
-	if err != nil {
-		log.Printf("Не удалось отправить deferred-ответ: %v", err)
-		return
-	}
-
 	data := i.ApplicationCommandData()
-	if len(data.Options) == 0 {
-		return
-	}
-	serverName := data.Options[0].StringValue()
-
-	if (data.Name == "start" || data.Name == "stop") && !b.hasAdminRole(i) {
+	if (data.Name == "start" || data.Name == "stop") &&
+		(i.Member == nil || i.Member.JoinedAt.IsZero() || time.Since(i.Member.JoinedAt) < 24*time.Hour) {
+		message := "не удалось узнать, когда вы вступили на сервер"
+		if i.Member != nil && !i.Member.JoinedAt.IsZero() {
+			remaining := time.Until(i.Member.JoinedAt.Add(24 * time.Hour))
+			minutes := int((remaining + time.Minute - 1) / time.Minute)
+			if minutes < 1 {
+				minutes = 1
+			}
+			message = fmt.Sprintf("до доступа к /start и /stop осталось %d ч. %d мин.", minutes/60, minutes%60)
+		}
 		err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,
 			Data: &discordgo.InteractionResponseData{
 				Flags: discordgo.MessageFlagsEphemeral,
 				Embeds: []*discordgo.MessageEmbed{
-					errorEmbed("Доступ запрещён", errors.New("у вас нет роли для управления серверами")),
+					errorEmbed("Доступ запрещён", errors.New(message)),
 				},
 			},
 		})
@@ -131,6 +119,19 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 		}
 		return
 	}
+
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+	})
+	if err != nil {
+		log.Printf("Не удалось ответить на команду: %v", err)
+		return
+	}
+
+	if len(data.Options) == 0 {
+		return
+	}
+	serverName := data.Options[0].StringValue()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()

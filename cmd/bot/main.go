@@ -26,7 +26,7 @@ func main() {
 
 	srv := service.New(dockerClient)
 
-	bot, err := discord.New(cnf.DiscordToken, srv, cnf.GuildID, cnf.ADMIN_ROLE_ID)
+	bot, err := discord.New(cnf.DiscordToken, srv, cnf.GuildID)
 	if err != nil {
 		log.Fatalf("Ошибка при создании Discord-бота: %v", err)
 	}

@@ -3,6 +3,7 @@ package domain
 import "context"
 
 type ServerStatus struct {
+	ID        string
 	Name      string
 	Status    string
 	IsRunning bool
@@ -14,3 +15,4 @@ type ContainerManager interface {
 	Stop(ctx context.Context, containerName string) error
 	List(ctx context.Context) ([]ServerStatus, error)
 }
+

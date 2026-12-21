@@ -45,6 +45,7 @@ func (c *Client) List(ctx context.Context) ([]domain.ServerStatus, error) {
 			name = strings.TrimPrefix(item.Names[0], "/")
 		}
 		srevers = append(srevers, domain.ServerStatus{
+			ID:        item.ID,
 			Name:      name,
 			Status:    item.Status,
 			IsRunning: item.State == "running",
@@ -66,6 +67,7 @@ func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.Se
 	name := strings.TrimPrefix(info.Container.Name, "/")
 
 	return domain.ServerStatus{
+		ID:        info.Container.ID,
 		Name:      name,
 		Status:    status,
 		IsRunning: info.Container.State.Running,
@@ -109,3 +111,4 @@ func (c *Client) Stop(ctx context.Context, containerName string) error {
 
 	return nil
 }
+

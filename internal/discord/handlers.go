@@ -2,15 +2,14 @@ package discord
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
-	"github.com/NyLadno/mc-manager-bot/internal/service"
 	"github.com/NyLadno/mc-manager-bot/internal/domain"
+	"github.com/NyLadno/mc-manager-bot/internal/service"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -209,13 +208,11 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 	}
 }
 
-// Используем короткий идентификатор, чтобы имя контейнера поместилось в ID кнопки.
-func statusServerID(name string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
-}
-
 func statusButtons(status domain.ServerStatus) []discordgo.MessageComponent {
-	id := statusServerID(status.Name)
+	id := status.ID
+	if len(id) > 12 {
+		id = id[:12]
+	}
 	buttons := []discordgo.MessageComponent{}
 	if status.IsRunning {
 		buttons = append(buttons, discordgo.Button{Label: "Остановить", Style: discordgo.DangerButton, CustomID: "status:stop:" + id},
@@ -240,19 +237,9 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
-	servers, err := b.service.ListServers(ctx, service.FilterAll)
-	name := ""
-	if err == nil {
-		for _, server := range servers {
-			if statusServerID(server.Name) == parts[2] {
-				name = server.Name
-				break
-			}
-		}
-		if name == "" {
-			err = errors.New("сервер больше не найден")
-		}
-	}
+	name := parts[2]
+	_, err := b.service.GetStatus(ctx, name)
+	found := err == nil
 	if err == nil {
 		switch parts[1] {
 		case "start":
@@ -267,7 +254,7 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 			log.Printf("Не удалось сообщить об ошибке: %v", sendErr)
 		}
 	}
-	if name == "" {
+	if !found {
 		return
 	}
 	status, statusErr := b.service.GetStatus(ctx, name)

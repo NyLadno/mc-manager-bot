@@ -13,6 +13,9 @@ type Client struct {
 	cli *client.Client
 }
 
+const managedLabel = "managed-by"
+const managedLabelValue = "mc-bot"
+
 func New() (*Client, error) {
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -26,13 +29,15 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) List(ctx context.Context) ([]domain.ServerStatus, error) {
-	list, err := c.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	list, err := c.cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", managedLabel+"="+managedLabelValue),
+	})
 	if err != nil {
 		return nil, err
 	}
 
 	srevers := []domain.ServerStatus{}
-
 
 	for _, item := range list.Items {
 		name := ""
@@ -50,11 +55,9 @@ func (c *Client) List(ctx context.Context) ([]domain.ServerStatus, error) {
 }
 
 func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.ServerStatus, error) {
-	info, err := c.cli.ContainerInspect(ctx, containerName, client.ContainerInspectOptions{
-		Size: false,
-	})
+	info, err := c.inspectManaged(ctx, containerName)
 	if err != nil {
-		return domain.ServerStatus{}, fmt.Errorf("Ошикаб %w", err)
+		return domain.ServerStatus{}, err
 	}
 
 	//привел к типу string
@@ -69,8 +72,23 @@ func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.Se
 	}, nil
 }
 
+func (c *Client) inspectManaged(ctx context.Context, containerName string) (client.ContainerInspectResult, error) {
+	info, err := c.cli.ContainerInspect(ctx, containerName, client.ContainerInspectOptions{})
+	if err != nil {
+		return info, err
+	}
+	if info.Container.Config == nil || info.Container.Config.Labels[managedLabel] != managedLabelValue {
+		return client.ContainerInspectResult{}, fmt.Errorf("нет доступа к контейнеру %s", containerName)
+	}
+	return info, nil
+}
+
 func (c *Client) Start(ctx context.Context, containerName string) error {
-	_, err := c.cli.ContainerStart(ctx, containerName, client.ContainerStartOptions{})
+	info, err := c.inspectManaged(ctx, containerName)
+	if err != nil {
+		return err
+	}
+	_, err = c.cli.ContainerStart(ctx, info.Container.ID, client.ContainerStartOptions{})
 	if err != nil {
 		return fmt.Errorf("Ошибка при запуске контейнера %v", err)
 	}
@@ -78,9 +96,13 @@ func (c *Client) Start(ctx context.Context, containerName string) error {
 	return nil
 }
 func (c *Client) Stop(ctx context.Context, containerName string) error {
+	info, err := c.inspectManaged(ctx, containerName)
+	if err != nil {
+		return err
+	}
 	timeOut := 60
 
-	_, err := c.cli.ContainerStop(ctx, containerName, client.ContainerStopOptions{Timeout: &timeOut})
+	_, err = c.cli.ContainerStop(ctx, info.Container.ID, client.ContainerStopOptions{Timeout: &timeOut})
 	if err != nil {
 		return fmt.Errorf("Ошибка при остановке контейнера %v", err)
 	}

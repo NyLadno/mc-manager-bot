@@ -2,8 +2,9 @@ package docker
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -132,7 +133,7 @@ func (c *Client) Stop(ctx context.Context, containerName string) error {
 }
 
 
-var playerEvent = regexp.MustCompile(`^\S+ \[([0-9]{2}:[0-9]{2}:[0-9]{2})( INFO)?\]( \[Server thread/INFO\])?(( \([^)]+\)| \[[^]]+\])?: | \([^)]+\) )([A-Za-z0-9_]{1,16}) (joined|left) the game(\s|$)`)
+var playerEvent = regexp.MustCompile(`^\S+ \[([0-9]{2}:[0-9]{2}:[0-9]{2})( INFO)?\]( \[Server thread/INFO\])?(( \([^)]+\)| \[[^]]+\])?: | \([^)]+\) )(?:System chat: )?([A-Za-z0-9_]{1,16}) (joined|left) the game(\s|$)`)
 
 // События входа и выхода берём из журнала текущего запуска контейнера.
 func (c *Client) players(ctx context.Context, id string, startedAt time.Time, tty bool) ([]domain.Player, error) {
@@ -145,19 +146,45 @@ func (c *Client) players(ctx context.Context, id string, startedAt time.Time, tt
 	}
 	defer logs.Close()
 
-	// Не загружаем в память бесконечно растущий журнал.
-	const maxLogSize = 32 << 20
-	var output bytes.Buffer
-	reader := &io.LimitedReader{R: logs, N: maxLogSize + 1}
+	return playersFromDockerLogs(logs, tty)
+}
+
+func playersFromDockerLogs(logs io.Reader, tty bool) ([]domain.Player, error) {
 	if tty {
-		_, err = io.Copy(&output, reader)
-	} else {
-		_, err = stdcopy.StdCopy(&output, &output, reader)
+		return playersFromLogs(logs)
 	}
-	if err != nil || reader.N == 0 {
-		return nil, fmt.Errorf("не удалось прочитать журнал игроков")
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	go func() {
+		err := copyDockerLogs(writer, logs)
+		writer.CloseWithError(err)
+	}()
+	return playersFromLogs(reader)
+}
+
+func copyDockerLogs(dst io.Writer, src io.Reader) error {
+	var header [8]byte
+	buffer := make([]byte, 32*1024)
+	for {
+		_, err := io.ReadFull(src, header[:])
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if header[0] > 2 {
+			return fmt.Errorf("неверный поток журнала Docker: %d", header[0])
+		}
+		size := int64(binary.BigEndian.Uint32(header[4:]))
+		n, err := io.CopyBuffer(dst, io.LimitReader(src, size), buffer)
+		if err != nil {
+			return err
+		}
+		if n != size {
+			return io.ErrUnexpectedEOF
+		}
 	}
-	return playersFromLogs(&output)
 }
 
 func playersFromLogs(logs io.Reader) ([]domain.Player, error) {

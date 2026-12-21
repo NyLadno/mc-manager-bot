@@ -119,7 +119,7 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 
 	var embed *discordgo.MessageEmbed
 	var components []discordgo.MessageComponent
-	var statusID string
+	var initialStatus *domain.ServerStatus
 
 	switch data.Name {
 	case "start":
@@ -143,7 +143,7 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 		} else {
 			embed = statusEmbed(status)
 			components = statusButtons(status)
-			statusID = status.ID
+			initialStatus = &status
 		}
 	}
 
@@ -154,8 +154,8 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 		})
 		if err != nil {
 			log.Printf("Не удалось обновить ответ: %v", err)
-		} else if statusID != "" && message != nil {
-			b.updateStatusCard(s, message.ChannelID, message.ID, statusID)
+		} else if initialStatus != nil && initialStatus.ID != "" && message != nil {
+			b.updateStatusCard(s, message.ChannelID, message.ID, *initialStatus)
 		}
 	}
 }
@@ -250,12 +250,14 @@ func statusButtons(status domain.ServerStatus) []discordgo.MessageComponent {
 	if len(id) > 12 {
 		id = id[:12]
 	}
-	buttons := []discordgo.MessageComponent{}
+	buttons := []discordgo.MessageComponent{
+		discordgo.Button{Label: "Запустить", Style: discordgo.SuccessButton, CustomID: "status:start:" + id},
+	}
 	if status.IsRunning {
-		buttons = append(buttons, discordgo.Button{Label: "Остановить", Style: discordgo.DangerButton, CustomID: "status:stop:" + id},
-			discordgo.Button{Label: "Обновить", Style: discordgo.SecondaryButton, CustomID: "status:refresh:" + id})
-	} else {
-		buttons = append(buttons, discordgo.Button{Label: "Запустить", Style: discordgo.SuccessButton, CustomID: "status:start:" + id})
+		buttons = []discordgo.MessageComponent{
+			discordgo.Button{Label: "Остановить", Style: discordgo.DangerButton, CustomID: "status:stop:" + id},
+			discordgo.Button{Label: "Обновить", Style: discordgo.SecondaryButton, CustomID: "status:refresh:" + id},
+		}
 	}
 	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
 }
@@ -310,7 +312,7 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 }
 
 // Обновляем только последнюю карточку статуса, пока бот работает.
-func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serverID string) {
+func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID string, initialStatus domain.ServerStatus) {
 	b.statusMu.Lock()
 	if b.statusCancel != nil {
 		b.statusCancel()
@@ -322,7 +324,7 @@ func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serve
 	changes := make(chan struct{}, 1)
 	go func() {
 		for ctx.Err() == nil {
-			if err := b.service.WatchServer(ctx, serverID, changes); err != nil && ctx.Err() == nil {
+			if err := b.service.WatchServer(ctx, initialStatus.ID, changes); err != nil && ctx.Err() == nil {
 				log.Printf("Не удалось следить за журналом сервера: %v", err)
 			}
 			select {
@@ -337,37 +339,64 @@ func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serve
 		defer cancel()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			case <-changes:
-			}
-			requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-			status, err := b.service.GetStatus(requestCtx, serverID)
-			stop()
-			if err != nil {
-				if ctx.Err() == nil {
-					log.Printf("Не удалось получить статус сервера: %v", err)
+		syncTicker := time.NewTicker(10 * time.Second)
+		defer syncTicker.Stop()
+		runStatusUpdates(ctx, initialStatus, ticker.C, syncTicker.C, changes,
+			func(ctx context.Context) (domain.ServerStatus, error) {
+				requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+				defer stop()
+				return b.service.GetStatus(requestCtx, initialStatus.ID)
+			},
+			func(status domain.ServerStatus, statusErr error) error {
+				var embeds []*discordgo.MessageEmbed
+				components := []discordgo.MessageComponent{}
+				if statusErr != nil {
+					embeds = []*discordgo.MessageEmbed{errorEmbed("Ошибка проверки статуса", statusErr)}
+				} else {
+					embeds = []*discordgo.MessageEmbed{statusEmbed(status)}
+					components = statusButtons(status)
 				}
-				continue
-			}
-			embeds := []*discordgo.MessageEmbed{statusEmbed(status)}
-			components := statusButtons(status)
-			b.statusMu.Lock()
-			if ctx.Err() != nil {
-				b.statusMu.Unlock()
-				return
-			}
-			_, err = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
-				Channel: channelID, ID: messageID, Embeds: &embeds, Components: &components,
+				b.statusMu.Lock()
+				defer b.statusMu.Unlock()
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				_, err := s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+					Channel: channelID, ID: messageID, Embeds: &embeds, Components: &components,
+				})
+				if err != nil {
+					log.Printf("Не удалось обновить карточку сервера: %v", err)
+				}
+				return err
 			})
-			b.statusMu.Unlock()
-			if err != nil {
-				log.Printf("Не удалось обновить карточку сервера: %v", err)
-				return
-			}
-		}
 	}()
+}
+
+func runStatusUpdates(
+	ctx context.Context,
+	status domain.ServerStatus,
+	ticks, syncTicks <-chan time.Time,
+	changes <-chan struct{},
+	getStatus func(context.Context) (domain.ServerStatus, error),
+	render func(domain.ServerStatus, error) error,
+) {
+	var statusErr error
+	for {
+		refresh := false
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+		case <-syncTicks:
+			refresh = true
+		case <-changes:
+			refresh = true
+		}
+		if refresh {
+			status, statusErr = getStatus(ctx)
+		}
+		if ctx.Err() != nil || render(status, statusErr) != nil {
+			return
+		}
+	}
 }

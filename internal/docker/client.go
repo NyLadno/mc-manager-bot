@@ -1,12 +1,19 @@
 package docker
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"regexp"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/NyLadno/mc-manager-bot/internal/domain"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/api/pkg/stdcopy"
 )
 
 type Client struct {
@@ -66,7 +73,19 @@ func (c *Client) GetStatus(ctx context.Context, containerName string) (domain.Se
 	//убрал лишний слэш
 	name := strings.TrimPrefix(info.Container.Name, "/")
 
+	startedAt, _ := time.Parse(time.RFC3339Nano, info.Container.State.StartedAt)
+
+	var players []domain.Player
+	playersAvailable := false
+	if info.Container.State.Running && !startedAt.IsZero() {
+		players, err = c.players(ctx, info.Container.ID, startedAt, info.Container.Config.Tty)
+		playersAvailable = err == nil
+	}
+
 	return domain.ServerStatus{
+		Players: players,
+		PlayersAvailable: playersAvailable,
+		StartedAt: startedAt,
 		ID:        info.Container.ID,
 		Name:      name,
 		Status:    status,
@@ -112,3 +131,66 @@ func (c *Client) Stop(ctx context.Context, containerName string) error {
 	return nil
 }
 
+
+var playerEvent = regexp.MustCompile(`^\S+ \[([0-9]{2}:[0-9]{2}:[0-9]{2})( INFO)?\]( \[Server thread/INFO\])?: ([A-Za-z0-9_]{1,16}) (joined|left) the game(\s|$)`)
+
+// События входа и выхода берём из журнала текущего запуска контейнера.
+func (c *Client) players(ctx context.Context, id string, startedAt time.Time, tty bool) ([]domain.Player, error) {
+	logs, err := c.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Timestamps: true,
+		Since: startedAt.Format(time.RFC3339Nano),
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer logs.Close()
+
+	// Не загружаем в память бесконечно растущий журнал.
+	const maxLogSize = 32 << 20
+	var output bytes.Buffer
+	reader := &io.LimitedReader{R: logs, N: maxLogSize + 1}
+	if tty {
+		_, err = io.Copy(&output, reader)
+	} else {
+		_, err = stdcopy.StdCopy(&output, &output, reader)
+	}
+	if err != nil || reader.N == 0 {
+		return nil, fmt.Errorf("не удалось прочитать журнал игроков")
+	}
+	return playersFromLogs(&output)
+}
+
+func playersFromLogs(logs io.Reader) ([]domain.Player, error) {
+	players := make(map[string]time.Time)
+	scanner := bufio.NewScanner(logs)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		match := playerEvent.FindStringSubmatch(line)
+		if len(match) == 0 {
+			continue
+		}
+		timestamp, _, ok := strings.Cut(line, " ")
+		if !ok {
+			continue
+		}
+		joinedAt, err := time.Parse(time.RFC3339Nano, timestamp)
+		if err != nil {
+			continue
+		}
+		if match[5] == "joined" {
+			players[match[4]] = joinedAt
+		} else {
+			delete(players, match[4])
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	result := make([]domain.Player, 0, len(players))
+	for name, joinedAt := range players {
+		result = append(result, domain.Player{Name: name, JoinedAt: joinedAt})
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	return result, nil
+}

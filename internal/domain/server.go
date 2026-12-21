@@ -1,8 +1,19 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+type Player struct {
+	Name string
+	JoinedAt time.Time
+}
 
 type ServerStatus struct {
+	Players []Player
+	PlayersAvailable bool
+	StartedAt time.Time
 	ID        string
 	Name      string
 	Status    string

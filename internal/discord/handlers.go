@@ -119,6 +119,7 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 
 	var embed *discordgo.MessageEmbed
 	var components []discordgo.MessageComponent
+	var statusID string
 
 	switch data.Name {
 	case "start":
@@ -142,16 +143,19 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 		} else {
 			embed = statusEmbed(status)
 			components = statusButtons(status)
+			statusID = status.ID
 		}
 	}
 
 	if embed != nil {
-		_, err = s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+		message, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 			Embeds: &[]*discordgo.MessageEmbed{embed},
 			Components: &components,
 		})
 		if err != nil {
 			log.Printf("Не удалось обновить ответ: %v", err)
+		} else if statusID != "" && message != nil {
+			b.updateStatusCard(s, message.ChannelID, message.ID, statusID)
 		}
 	}
 }
@@ -201,9 +205,27 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 	if status.IsRunning {
 		color, state = colorGreen, "Работает (Online)"
 	}
+	description := fmt.Sprintf("**Состояние:** %s\n**Docker статус:** `%s`", state, status.Status)
+	if status.IsRunning && !status.StartedAt.IsZero() {
+		description += fmt.Sprintf("\n**Работает:** <t:%d:R>", status.StartedAt.Unix())
+	}
+	if status.IsRunning {
+		if !status.PlayersAvailable {
+			description += "\n**Игроки:** нет доступа к журналу"
+		} else {
+			description += fmt.Sprintf("\n**Игроков:** %d (по журналу)", len(status.Players))
+			for index, player := range status.Players {
+				if index == 50 {
+					description += "\n…"
+					break
+				}
+				description += fmt.Sprintf("\n• **%s** — в игре <t:%d:R>", player.Name, player.JoinedAt.Unix())
+			}
+		}
+	}
 	return &discordgo.MessageEmbed{
 		Title: fmt.Sprintf("Статус сервера: %s", status.Name),
-		Description: fmt.Sprintf("**Состояние:** %s\n**Docker статус:** `%s`", state, status.Status),
+		Description: description,
 		Color: color,
 	}
 }
@@ -270,4 +292,44 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Embeds: &embeds, Components: &components}); editErr != nil {
 		log.Printf("Не удалось обновить статус: %v", editErr)
 	}
+}
+
+// Обновляем последнюю карточку сервера в канале, пока бот работает.
+func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serverID string) {
+	key := channelID + ":" + serverID
+	b.statusMu.Lock()
+	if cancel := b.statusUpdates[key]; cancel != nil {
+		cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.statusUpdates[key] = cancel
+	b.statusMu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+				status, err := b.service.GetStatus(requestCtx, serverID)
+				stop()
+				if err != nil {
+					log.Printf("Не удалось получить статус сервера: %v", err)
+					continue
+				}
+				embeds := []*discordgo.MessageEmbed{statusEmbed(status)}
+				components := statusButtons(status)
+				_, err = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+					Channel: channelID, ID: messageID, Embeds: &embeds, Components: &components,
+				})
+				if err != nil {
+					log.Printf("Не удалось обновить карточку сервера: %v", err)
+					return
+				}
+			}
+		}
+	}()
 }

@@ -207,7 +207,7 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 	}
 	description := fmt.Sprintf("**Состояние:** %s\n**Docker статус:** `%s`", state, status.Status)
 	if status.IsRunning && !status.StartedAt.IsZero() {
-		description += fmt.Sprintf("\n**Работает:** <t:%d:R>", status.StartedAt.Unix())
+		description += fmt.Sprintf("\n**Работает:** %s", formatDuration(time.Since(status.StartedAt)))
 	}
 	if status.IsRunning {
 		if !status.PlayersAvailable {
@@ -219,7 +219,7 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 					description += "\n…"
 					break
 				}
-				description += fmt.Sprintf("\n• **%s** — в игре <t:%d:R>", player.Name, player.JoinedAt.Unix())
+				description += fmt.Sprintf("\n• **%s** — в игре %s", player.Name, formatDuration(time.Since(player.JoinedAt)))
 			}
 		}
 	}
@@ -228,6 +228,21 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 		Description: description,
 		Color: color,
 	}
+}
+
+func formatDuration(duration time.Duration) string {
+	if duration < 0 {
+		duration = 0
+	}
+	seconds := int64(duration.Seconds())
+	days := seconds / 86400
+	hours := seconds % 86400 / 3600
+	minutes := seconds % 3600 / 60
+	seconds %= 60
+	if days > 0 {
+		return fmt.Sprintf("%d д. %02d:%02d:%02d", days, hours, minutes, seconds)
+	}
+	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
 }
 
 func statusButtons(status domain.ServerStatus) []discordgo.MessageComponent {
@@ -320,7 +335,7 @@ func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serve
 
 	go func() {
 		defer cancel()
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {

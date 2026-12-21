@@ -132,7 +132,7 @@ func (c *Client) Stop(ctx context.Context, containerName string) error {
 }
 
 
-var playerEvent = regexp.MustCompile(`^\S+ \[([0-9]{2}:[0-9]{2}:[0-9]{2})( INFO)?\]( \[Server thread/INFO\])?: ([A-Za-z0-9_]{1,16}) (joined|left) the game(\s|$)`)
+var playerEvent = regexp.MustCompile(`^\S+ \[([0-9]{2}:[0-9]{2}:[0-9]{2})( INFO)?\]( \[Server thread/INFO\])?(( \([^)]+\)| \[[^]]+\])?: | \([^)]+\) )([A-Za-z0-9_]{1,16}) (joined|left) the game(\s|$)`)
 
 // События входа и выхода берём из журнала текущего запуска контейнера.
 func (c *Client) players(ctx context.Context, id string, startedAt time.Time, tty bool) ([]domain.Player, error) {
@@ -178,10 +178,10 @@ func playersFromLogs(logs io.Reader) ([]domain.Player, error) {
 		if err != nil {
 			continue
 		}
-		if match[5] == "joined" {
-			players[match[4]] = joinedAt
+		if match[7] == "joined" {
+			players[match[6]] = joinedAt
 		} else {
-			delete(players, match[4])
+			delete(players, match[6])
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -193,4 +193,56 @@ func playersFromLogs(logs io.Reader) ([]domain.Player, error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
 	return result, nil
+}
+
+// Следим за новыми событиями, не перечитывая журнал каждую секунду.
+func (c *Client) WatchServer(ctx context.Context, containerName string, changes chan<- struct{}) error {
+	info, err := c.inspectManaged(ctx, containerName)
+	if err != nil {
+		return err
+	}
+	if info.Container.State == nil || !info.Container.State.Running {
+		return nil
+	}
+	logs, err := c.cli.ContainerLogs(ctx, info.Container.ID, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Timestamps: true, Follow: true, Tail: "0",
+	})
+	if err != nil {
+		return err
+	}
+	defer logs.Close()
+
+	var reader io.Reader = logs
+	if !info.Container.Config.Tty {
+		pipeReader, pipeWriter := io.Pipe()
+		defer pipeReader.Close()
+		go func() {
+			_, err := stdcopy.StdCopy(pipeWriter, pipeWriter, logs)
+			pipeWriter.CloseWithError(err)
+		}()
+		reader = pipeReader
+	}
+
+	// После переподключения сверяем состояние, чтобы не потерять события.
+	select {
+	case changes <- struct{}{}:
+	default:
+	}
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
+	for scanner.Scan() {
+		if playerEvent.MatchString(scanner.Text()) {
+			select {
+			case changes <- struct{}{}:
+			default:
+			}
+		}
+	}
+	if ctx.Err() == nil {
+		select {
+		case changes <- struct{}{}:
+		default:
+		}
+	}
+	return scanner.Err()
 }

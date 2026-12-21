@@ -16,7 +16,7 @@ type Bot struct {
 	commands           []*discordgo.ApplicationCommand
 	registeredCommands []*discordgo.ApplicationCommand
 	statusMu sync.Mutex
-	statusUpdates map[string]context.CancelFunc
+	statusCancel context.CancelFunc
 }
 
 func New(token string, srv *service.ServerService, guildID string) (*Bot, error) {
@@ -25,7 +25,7 @@ func New(token string, srv *service.ServerService, guildID string) (*Bot, error)
 		return &Bot{}, fmt.Errorf("Не удалось создать бота: %v", err)
 	}
 
-	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand(), statusUpdates: make(map[string]context.CancelFunc)}, nil
+	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
 }
 
 func (b *Bot) Start() error {
@@ -49,10 +49,10 @@ func (b *Bot) Start() error {
 
 func (b *Bot) Stop() error {
 	b.statusMu.Lock()
-	for _, cancel := range b.statusUpdates {
-		cancel()
+	if b.statusCancel != nil {
+		b.statusCancel()
+		b.statusCancel = nil
 	}
-	b.statusUpdates = make(map[string]context.CancelFunc)
 	b.statusMu.Unlock()
 	if b.session.State.User != nil {
 		for _, cmd := range b.registeredCommands {

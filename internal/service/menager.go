@@ -89,3 +89,8 @@ func (s *ServerService) ListServers(ctx context.Context, filter ServerFilter) ([
 
 	return filtred, nil
 }
+
+
+func (s *ServerService) WatchServer(ctx context.Context, containerName string, changes chan<- struct{}) error {
+	return s.docker.WatchServer(ctx, containerName, changes)
+}

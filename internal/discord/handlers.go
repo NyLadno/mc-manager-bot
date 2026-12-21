@@ -294,18 +294,32 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 }
 
-// Обновляем последнюю карточку сервера в канале, пока бот работает.
+// Обновляем только последнюю карточку статуса, пока бот работает.
 func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serverID string) {
-	key := channelID + ":" + serverID
 	b.statusMu.Lock()
-	if cancel := b.statusUpdates[key]; cancel != nil {
-		cancel()
+	if b.statusCancel != nil {
+		b.statusCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b.statusUpdates[key] = cancel
+	b.statusCancel = cancel
 	b.statusMu.Unlock()
 
+	changes := make(chan struct{}, 1)
 	go func() {
+		for ctx.Err() == nil {
+			if err := b.service.WatchServer(ctx, serverID, changes); err != nil && ctx.Err() == nil {
+				log.Printf("Не удалось следить за журналом сервера: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			}
+		}
+	}()
+
+	go func() {
+		defer cancel()
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -313,22 +327,31 @@ func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID, serve
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-				status, err := b.service.GetStatus(requestCtx, serverID)
-				stop()
-				if err != nil {
+			case <-changes:
+			}
+			requestCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+			status, err := b.service.GetStatus(requestCtx, serverID)
+			stop()
+			if err != nil {
+				if ctx.Err() == nil {
 					log.Printf("Не удалось получить статус сервера: %v", err)
-					continue
 				}
-				embeds := []*discordgo.MessageEmbed{statusEmbed(status)}
-				components := statusButtons(status)
-				_, err = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
-					Channel: channelID, ID: messageID, Embeds: &embeds, Components: &components,
-				})
-				if err != nil {
-					log.Printf("Не удалось обновить карточку сервера: %v", err)
-					return
-				}
+				continue
+			}
+			embeds := []*discordgo.MessageEmbed{statusEmbed(status)}
+			components := statusButtons(status)
+			b.statusMu.Lock()
+			if ctx.Err() != nil {
+				b.statusMu.Unlock()
+				return
+			}
+			_, err = s.ChannelMessageEditComplex(&discordgo.MessageEdit{
+				Channel: channelID, ID: messageID, Embeds: &embeds, Components: &components,
+			})
+			b.statusMu.Unlock()
+			if err != nil {
+				log.Printf("Не удалось обновить карточку сервера: %v", err)
+				return
 			}
 		}
 	}()

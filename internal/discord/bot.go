@@ -1,7 +1,9 @@
 package discord
 
 import (
+	"context"
 	"fmt"
+	"sync"
 
 	"github.com/NyLadno/mc-manager-bot/internal/service"
 	"github.com/bwmarrin/discordgo"
@@ -13,6 +15,8 @@ type Bot struct {
 	guildID            string
 	commands           []*discordgo.ApplicationCommand
 	registeredCommands []*discordgo.ApplicationCommand
+	statusMu sync.Mutex
+	statusCancel context.CancelFunc
 }
 
 func New(token string, srv *service.ServerService, guildID string) (*Bot, error) {
@@ -44,6 +48,12 @@ func (b *Bot) Start() error {
 }
 
 func (b *Bot) Stop() error {
+	b.statusMu.Lock()
+	if b.statusCancel != nil {
+		b.statusCancel()
+		b.statusCancel = nil
+	}
+	b.statusMu.Unlock()
 	if b.session.State.User != nil {
 		for _, cmd := range b.registeredCommands {
 			err := b.session.ApplicationCommandDelete(b.session.State.User.ID, b.guildID, cmd.ID)
@@ -59,3 +69,4 @@ func (b *Bot) Stop() error {
 	}
 	return nil
 }
+

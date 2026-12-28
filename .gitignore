@@ -12,3 +12,4 @@ Thumbs.db
 *.out
 /bin/
 /dist/
+/graphify-out/

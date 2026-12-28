@@ -149,7 +149,7 @@ func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate
 
 	if embed != nil {
 		message, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
-			Embeds: &[]*discordgo.MessageEmbed{embed},
+			Embeds:     &[]*discordgo.MessageEmbed{embed},
 			Components: &components,
 		})
 		if err != nil {
@@ -175,7 +175,6 @@ func errorEmbed(title string, err error) *discordgo.MessageEmbed {
 		Color:       colorRed,
 	}
 }
-
 
 // Проверяем доступ к управлению сервером для команд и кнопок.
 func allowServerControl(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
@@ -224,9 +223,9 @@ func statusEmbed(status domain.ServerStatus) *discordgo.MessageEmbed {
 		}
 	}
 	return &discordgo.MessageEmbed{
-		Title: fmt.Sprintf("Статус сервера: %s", status.Name),
+		Title:       fmt.Sprintf("Статус сервера: %s", status.Name),
 		Description: description,
-		Color: color,
+		Color:       color,
 	}
 }
 
@@ -256,7 +255,6 @@ func statusButtons(status domain.ServerStatus) []discordgo.MessageComponent {
 	if status.IsRunning {
 		buttons = []discordgo.MessageComponent{
 			discordgo.Button{Label: "Остановить", Style: discordgo.DangerButton, CustomID: "status:stop:" + id},
-			discordgo.Button{Label: "Обновить", Style: discordgo.SecondaryButton, CustomID: "status:refresh:" + id},
 		}
 	}
 	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
@@ -311,7 +309,7 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 }
 
-// Обновляем только последнюю карточку статуса, пока бот работает.
+// Обновляем только последнюю карточку статуса пока бот работает
 func (b *Bot) updateStatusCard(s *discordgo.Session, channelID, messageID string, initialStatus domain.ServerStatus) {
 	b.statusMu.Lock()
 	if b.statusCancel != nil {

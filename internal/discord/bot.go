@@ -3,7 +3,9 @@ package discord
 import (
 	"context"
 	"fmt"
+	"log"
 	"sync"
+	"time"
 
 	"github.com/NyLadno/mc-manager-bot/internal/service"
 	"github.com/bwmarrin/discordgo"
@@ -43,6 +45,16 @@ func (b *Bot) Start() error {
 			return fmt.Errorf("ошибка при регистрации команды %q: %v", cmd.Name, err)
 		}
 		b.registeredCommands = append(b.registeredCommands, registered)
+	}
+
+	for _, loader := range []string{"VANILLA", "FORGE", "FABRIC"} {
+		go func(loader string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if _, err := service.MinecraftVersions(ctx, loader); err != nil {
+				log.Printf("Не удалось получить версии %s: %v", loader, err)
+			}
+		}(loader)
 	}
 
 	return nil

@@ -1,0 +1,143 @@
+package docker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+)
+
+func (c *Client) Create(ctx context.Context, loader, version, name string, java int) (int, error) {
+	c.createMu.Lock()
+	defer c.createMu.Unlock()
+
+	if _, err := c.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil {
+		return 0, fmt.Errorf("контейнер %s уже существует", name)
+	} else if !errdefs.IsNotFound(err) {
+		return 0, err
+	}
+
+	image := fmt.Sprintf("itzg/minecraft-server:java%d", java)
+	if _, err := c.cli.ImageInspect(ctx, image); err != nil {
+		if !errdefs.IsNotFound(err) {
+			return 0, err
+		}
+		pull, err := c.cli.ImagePull(ctx, image, client.ImagePullOptions{})
+		if err != nil {
+			return 0, fmt.Errorf("не удалось скачать образ: %w", err)
+		}
+		defer pull.Close()
+		if err := pull.Wait(ctx); err != nil {
+			return 0, fmt.Errorf("не удалось скачать образ: %w", err)
+		}
+	}
+	list, err := c.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return 0, err
+	}
+	used := map[string]bool{}
+	for _, item := range list.Items {
+		info, err := c.cli.ContainerInspect(ctx, item.ID, client.ContainerInspectOptions{})
+		if err != nil {
+			return 0, err
+		}
+		if info.Container.HostConfig != nil {
+			for _, bindings := range info.Container.HostConfig.PortBindings {
+				for _, binding := range bindings {
+					if binding.HostPort != "" {
+						used[binding.HostPort] = true
+					}
+				}
+			}
+		}
+	}
+	port := 0
+	for candidate := 25565; candidate <= 65535; candidate++ {
+		if used[strconv.Itoa(candidate)] {
+			continue
+		}
+		listener, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(candidate)))
+		if err != nil {
+			continue
+		}
+		listener.Close()
+		port = candidate
+		break
+	}
+	if port == 0 {
+		return 0, fmt.Errorf("не удалось найти свободный порт")
+	}
+	containerPort := network.MustParsePort("25565/tcp")
+	env := []string{"EULA=TRUE", "TYPE=" + loader, "VERSION=" + version}
+	if loader == "FORGE" {
+		env = append(env, "FORGE_VERSION=latest")
+	}
+	setup, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
+			Image: image, Env: append(env, "SETUP_ONLY=TRUE"), Tty: true,
+			Volumes: map[string]struct{}{"/data": {}},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("не удалось начать установку: %w", err)
+	}
+	created := false
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := c.cli.ContainerRemove(cleanupCtx, setup.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: !created}); err != nil {
+			log.Printf("Не удалось удалить контейнер установки %s: %v", setup.ID, err)
+		}
+	}()
+	if _, err := c.cli.ContainerStart(ctx, setup.ID, client.ContainerStartOptions{}); err != nil {
+		return 0, fmt.Errorf("не удалось начать установку: %w", err)
+	}
+	wait := c.cli.ContainerWait(ctx, setup.ID, client.ContainerWaitOptions{})
+	select {
+	case err := <-wait.Error:
+		return 0, fmt.Errorf("установка не завершилась: %w", err)
+	case <-ctx.Done():
+		return 0, fmt.Errorf("установка не завершилась: %w", ctx.Err())
+	case result := <-wait.Result:
+		if result.StatusCode != 0 || result.Error != nil {
+			logs, logErr := c.cli.ContainerLogs(ctx, setup.ID, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "100"})
+			if logErr == nil {
+				defer logs.Close()
+				data, _ := io.ReadAll(io.LimitReader(logs, 256*1024))
+				match := regexp.MustCompile(`(?i)(?:http|status|response|code)[^0-9\r\n]{0,30}([45][0-9]{2})\b`).FindStringSubmatch(string(data))
+				if len(match) > 1 {
+					return 0, fmt.Errorf("Сервер загрузчика отдал %s включи VPN в режиме TUN", match[1])
+				}
+				log.Printf("Ошибка установки %s: %s", name, strings.TrimSpace(string(data)))
+			}
+			return 0, fmt.Errorf("установка не завершилась. Проверь логи бота")
+		}
+	}
+	_, err = c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Name: name,
+		Config: &container.Config{
+			Image: image, Env: env, Labels: map[string]string{managedLabel: managedLabelValue},
+			ExposedPorts: network.PortSet{containerPort: {}},
+			Tty:          true, OpenStdin: true,
+		},
+		HostConfig: &container.HostConfig{
+			VolumesFrom:  []string{setup.ID},
+			PortBindings: network.PortMap{containerPort: {{HostPort: strconv.Itoa(port)}}},
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("не удалось создать контейнер: %w", err)
+	}
+	created = true
+	return port, nil
+}

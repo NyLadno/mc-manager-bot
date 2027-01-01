@@ -31,6 +31,10 @@ func (b *Bot) onInteractionCreate(s *discordgo.Session, i *discordgo.Interaction
 
 func (b *Bot) handleAutocomplete(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	data := i.ApplicationCommandData()
+	if data.Name == "createcontainer" {
+		b.handleVersionAutocomplete(s, i)
+		return
+	}
 
 	var filter service.ServerFilter
 	switch data.Name {
@@ -97,6 +101,10 @@ func (b *Bot) handleAutocomplete(s *discordgo.Session, i *discordgo.InteractionC
 
 func (b *Bot) handleCommand(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	data := i.ApplicationCommandData()
+	if data.Name == "createcontainer" {
+		b.handleCreateContainer(s, i)
+		return
+	}
 	if (data.Name == "start" || data.Name == "stop") && !allowServerControl(s, i) {
 		return
 	}

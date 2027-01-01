@@ -23,6 +23,10 @@ func New(docker domain.ContainerManager) *ServerService {
 	return &ServerService{docker: docker}
 }
 
+func (s *ServerService) CreateServer(ctx context.Context, loader, version, name string, java int) (int, error) {
+	return s.docker.Create(ctx, loader, version, name, java)
+}
+
 func (s *ServerService) GetStatus(ctx context.Context, containerName string) (domain.ServerStatus, error) {
 	info, err := s.docker.GetStatus(ctx, containerName)
 	if err != nil {

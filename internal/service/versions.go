@@ -3,15 +3,25 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
 const minecraftVersionsURL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 const forgeVersionsURL = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json"
 const fabricVersionsURL = "https://meta.fabricmc.net/v2/versions/game"
+
+type versionHTTPError struct {
+	status int
+}
+
+func (e versionHTTPError) Error() string {
+	return fmt.Sprintf("Сервер загрузчика отдал %d включи VPN в режиме TUN", e.status)
+}
 
 func readVersions(ctx context.Context, address string, result any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -24,7 +34,7 @@ func readVersions(ctx context.Context, address string, result any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Сервер загрузчика отдал %d включи VPN в режиме TUN", resp.StatusCode)
+		return versionHTTPError{status: resp.StatusCode}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
 		return fmt.Errorf("не удалось прочитать список версий: %w", err)
@@ -92,6 +102,10 @@ func CheckMinecraftVersion(ctx context.Context, loader, version string) error {
 			if loader == "FABRIC" {
 				var loaders []json.RawMessage
 				if err := readVersions(ctx, "https://meta.fabricmc.net/v2/versions/loader/"+url.PathEscape(version), &loaders); err != nil {
+					var statusErr versionHTTPError
+					if errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound {
+						break
+					}
 					return err
 				}
 				if len(loaders) == 0 {
@@ -102,4 +116,65 @@ func CheckMinecraftVersion(ctx context.Context, loader, version string) error {
 		}
 	}
 	return fmt.Errorf("Нет версии %s %s", loader, version)
+}
+
+func MinecraftJavaVersion(ctx context.Context, loader, version string) (int, error) {
+	var manifest struct {
+		Versions []struct {
+			ID  string `json:"id"`
+			URL string `json:"url"`
+		} `json:"versions"`
+	}
+	if err := readVersions(ctx, minecraftVersionsURL, &manifest); err != nil {
+		return 0, err
+	}
+	for _, item := range manifest.Versions {
+		if item.ID != version {
+			continue
+		}
+		var details struct {
+			JavaVersion struct {
+				MajorVersion int `json:"majorVersion"`
+			} `json:"javaVersion"`
+			Downloads struct {
+				Server *struct {
+					URL string `json:"url"`
+				} `json:"server"`
+			} `json:"downloads"`
+		}
+		if err := readVersions(ctx, item.URL, &details); err != nil {
+			return 0, err
+		}
+		if details.Downloads.Server == nil || details.Downloads.Server.URL == "" {
+			return 0, fmt.Errorf("Нет версии %s %s", loader, version)
+		}
+		java := details.JavaVersion.MajorVersion
+		if java == 0 {
+			java = 8
+		}
+		if loader == "FORGE" && strings.HasPrefix(version, "1.") {
+			parts := strings.Split(version, ".")
+			if len(parts) > 1 {
+				minor, err := strconv.Atoi(parts[1])
+				if err == nil && minor < 18 {
+					java = 8
+				}
+			}
+		}
+		switch {
+		case java <= 8:
+			return 8, nil
+		case java <= 16:
+			return 16, nil
+		case java <= 17:
+			return 17, nil
+		case java <= 21:
+			return 21, nil
+		case java <= 25:
+			return 25, nil
+		default:
+			return 0, fmt.Errorf("не найдена подходящая Java для версии %s", version)
+		}
+	}
+	return 0, fmt.Errorf("Нет версии %s %s", loader, version)
 }

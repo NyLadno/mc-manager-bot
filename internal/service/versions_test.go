@@ -36,3 +36,23 @@ func TestMinecraftVersions(t *testing.T) {
 		t.Fatalf("ошибка сети: %v", err)
 	}
 }
+
+func TestMinecraftJavaVersion(t *testing.T) {
+	old := http.DefaultClient
+	t.Cleanup(func() { http.DefaultClient = old })
+	http.DefaultClient = &http.Client{Transport: versionTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"versions":[{"id":"1.17.1","url":"https://example.test/version"}]}`
+		if r.URL.Host == "example.test" {
+			body = `{"javaVersion":{"majorVersion":16},"downloads":{"server":{"url":"https://example.test/server"}}}`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+	})}
+	java, err := MinecraftJavaVersion(context.Background(), "FORGE", "1.17.1")
+	if err != nil || java != 8 {
+		t.Fatalf("java=%d err=%v", java, err)
+	}
+	java, err = MinecraftJavaVersion(context.Background(), "VANILLA", "1.17.1")
+	if err != nil || java != 16 {
+		t.Fatalf("java=%d err=%v", java, err)
+	}
+}

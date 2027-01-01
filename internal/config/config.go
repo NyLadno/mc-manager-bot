@@ -30,9 +30,6 @@ func New() (Config, error) {
 	}
 
 	adminRoleID := os.Getenv("ADMIN_ROLE_ID")
-	if adminRoleID == "" {
-		return Config{}, errors.New("нету ADMIN_ROLE_ID")
-	}
 
 	return Config{
 		DiscordToken: token,

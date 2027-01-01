@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NyLadno/mc-manager-bot/internal/domain"
@@ -19,6 +20,7 @@ import (
 
 type Client struct {
 	cli *client.Client
+	createMu sync.Mutex
 }
 
 const managedLabel = "managed-by"

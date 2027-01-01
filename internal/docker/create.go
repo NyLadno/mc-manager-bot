@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log"
@@ -104,23 +105,52 @@ func (c *Client) Create(ctx context.Context, loader, version, name string, java 
 	if loader == "FORGE" {
 		env = append(env, "FORGE_VERSION=latest")
 	}
+	volumeName := "mc-data-" + name
+	creationID := rand.Text()
+	volume, err := c.cli.VolumeCreate(ctx, client.VolumeCreateOptions{
+		Name: volumeName,
+		Labels: map[string]string{
+			managedLabel:      managedLabelValue,
+			"mc-bot-creation": creationID,
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("не удалось создать том: %w", err)
+	}
+	if volume.Volume.Name != volumeName || volume.Volume.Labels["mc-bot-creation"] != creationID {
+		return 0, fmt.Errorf("том %s уже существует", volumeName)
+	}
+	created := false
+	setupID := ""
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if setupID != "" {
+			if _, err := c.cli.ContainerRemove(cleanupCtx, setupID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: false}); err != nil {
+				log.Printf("Не удалось удалить контейнер установки %s: %v", setupID, err)
+			}
+		}
+		if !created {
+			current, err := c.cli.VolumeInspect(cleanupCtx, volumeName, client.VolumeInspectOptions{})
+			if err != nil {
+				log.Printf("Не удалось проверить том %s: %v", volumeName, err)
+			} else if current.Volume.Labels["mc-bot-creation"] == creationID {
+				if _, err := c.cli.VolumeRemove(cleanupCtx, volumeName, client.VolumeRemoveOptions{Force: true}); err != nil {
+					log.Printf("Не удалось удалить том %s: %v", volumeName, err)
+				}
+			}
+		}
+	}()
 	setup, err := c.cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
 			Image: image, Env: append(env, "SETUP_ONLY=TRUE"), Tty: true,
-			Volumes: map[string]struct{}{"/data": {}},
 		},
+		HostConfig: &container.HostConfig{Binds: []string{volumeName + ":/data"}},
 	})
 	if err != nil {
 		return 0, fmt.Errorf("не удалось начать установку: %w", err)
 	}
-	created := false
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if _, err := c.cli.ContainerRemove(cleanupCtx, setup.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: !created}); err != nil {
-			log.Printf("Не удалось удалить контейнер установки %s: %v", setup.ID, err)
-		}
-	}()
+	setupID = setup.ID
 	if _, err := c.cli.ContainerStart(ctx, setup.ID, client.ContainerStartOptions{}); err != nil {
 		return 0, fmt.Errorf("не удалось начать установку: %w", err)
 	}
@@ -152,7 +182,7 @@ func (c *Client) Create(ctx context.Context, loader, version, name string, java 
 			Tty:          true, OpenStdin: true,
 		},
 		HostConfig: &container.HostConfig{
-			VolumesFrom:  []string{setup.ID},
+			Binds:        []string{volumeName + ":/data"},
 			PortBindings: network.PortMap{containerPort: {{HostPort: strconv.Itoa(port)}}},
 		},
 	})

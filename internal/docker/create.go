@@ -17,6 +17,28 @@ import (
 	"github.com/moby/moby/client"
 )
 
+var ansiPattern = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
+var httpStatusPattern = regexp.MustCompile(`(?i)(?:http(?:/[0-9.]+)?|status|response|code)[^0-9\r\n]{0,30}([45][0-9]{2})\b`)
+var networkErrorPattern = regexp.MustCompile(`(?i)timeout|timed out|connection refused|no such host|\beof\b`)
+
+func installerError(output, loader, version string) error {
+	output = ansiPattern.ReplaceAllString(output, "")
+	match := httpStatusPattern.FindStringSubmatch(output)
+	if len(match) > 1 {
+		status, _ := strconv.Atoi(match[1])
+		if status == 404 {
+			return fmt.Errorf("Нет версии %s %s", loader, version)
+		}
+		if status == 403 || status == 451 || status == 407 || status == 429 || status >= 500 && status <= 599 {
+			return fmt.Errorf("Сервер загрузчика отдал %d включи VPN в режиме TUN", status)
+		}
+	}
+	if networkErrorPattern.MatchString(output) {
+		return fmt.Errorf("не удалось подключиться к серверу загрузчика, проверь сеть или включи VPN в режиме TUN")
+	}
+	return nil
+}
+
 func (c *Client) Create(ctx context.Context, loader, version, name string, java int) (int, error) {
 	c.createMu.Lock()
 	defer c.createMu.Unlock()
@@ -114,9 +136,8 @@ func (c *Client) Create(ctx context.Context, loader, version, name string, java 
 			if logErr == nil {
 				defer logs.Close()
 				data, _ := io.ReadAll(io.LimitReader(logs, 256*1024))
-				match := regexp.MustCompile(`(?i)(?:http|status|response|code)[^0-9\r\n]{0,30}([45][0-9]{2})\b`).FindStringSubmatch(string(data))
-				if len(match) > 1 {
-					return 0, fmt.Errorf("Сервер загрузчика отдал %s включи VPN в режиме TUN", match[1])
+				if err := installerError(string(data), loader, version); err != nil {
+					return 0, err
 				}
 				log.Printf("Ошибка установки %s: %s", name, strings.TrimSpace(string(data)))
 			}

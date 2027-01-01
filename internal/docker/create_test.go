@@ -111,3 +111,25 @@ func TestCreateInstallerError(t *testing.T) {
 		t.Fatalf("создано контейнеров: %d, временный том удалён: %v", creates, removed)
 	}
 }
+
+func TestInstallerError(t *testing.T) {
+	for _, tc := range []struct{ log, want string }{
+		{"download: HTTP status \x1b[31m403\x1b[0m Forbidden", "отдал 403"},
+		{"HTTP/1.1 503 Service Unavailable", "отдал 503"},
+		{"status 404 Not Found", "Нет версии FORGE 1.17.1"},
+		{"connection refused", "проверь сеть или включи VPN"},
+		{"request timeout", "проверь сеть или включи VPN"},
+		{"no such host", "проверь сеть или включи VPN"},
+		{"unexpected EOF", "проверь сеть или включи VPN"},
+		{"HTTP status 400", ""},
+	} {
+		err := installerError(tc.log, "FORGE", "1.17.1")
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%q: %v", tc.log, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: %v", tc.log, err)
+		}
+	}
+}

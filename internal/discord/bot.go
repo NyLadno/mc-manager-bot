@@ -13,19 +13,20 @@ type Bot struct {
 	session            *discordgo.Session
 	service            *service.ServerService
 	guildID            string
+	adminRoleID        string
 	commands           []*discordgo.ApplicationCommand
 	registeredCommands []*discordgo.ApplicationCommand
-	statusMu sync.Mutex
-	statusCancel context.CancelFunc
+	statusMu           sync.Mutex
+	statusCancel       context.CancelFunc
 }
 
-func New(token string, srv *service.ServerService, guildID string) (*Bot, error) {
+func New(token string, srv *service.ServerService, guildID string, adminRoleID string) (*Bot, error) {
 	session, err := discordgo.New("Bot " + token)
 	if err != nil {
 		return &Bot{}, fmt.Errorf("Не удалось создать бота: %v", err)
 	}
 
-	return &Bot{session: session, service: srv, guildID: guildID, commands: InitCommand()}, nil
+	return &Bot{session: session, service: srv, guildID: guildID, adminRoleID: adminRoleID, commands: InitCommand()}, nil
 }
 
 func (b *Bot) Start() error {
@@ -69,4 +70,3 @@ func (b *Bot) Stop() error {
 	}
 	return nil
 }
-

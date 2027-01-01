@@ -312,6 +312,29 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 	embeds := []*discordgo.MessageEmbed{statusEmbed(status)}
 	components := statusButtons(status)
+	if err == nil && parts[1] == "start" && i.Message != nil && i.Message.Flags&discordgo.MessageFlagsEphemeral != 0 {
+		message, sendErr := s.ChannelMessageSendComplex(i.ChannelID, &discordgo.MessageSend{
+			Embeds:     embeds,
+			Components: components,
+		})
+		if sendErr != nil {
+			log.Printf("Не удалось отправить карточку статуса: %v", sendErr)
+			if _, followupErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+				Flags:   discordgo.MessageFlagsEphemeral,
+				Content: "Не удалось отправить карточку статуса в канал",
+			}); followupErr != nil {
+				log.Printf("Не удалось сообщить об ошибке: %v", followupErr)
+			}
+		} else if message != nil && message.ID != "" && message.ChannelID != "" {
+			b.updateStatusCard(s, message.ChannelID, message.ID, status)
+			content := i.Message.Content + "\nСтатус сервера отправлен в канал."
+			empty := []discordgo.MessageComponent{}
+			if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &content, Components: &empty}); editErr != nil {
+				log.Printf("Не удалось обновить ответ: %v", editErr)
+			}
+			return
+		}
+	}
 	if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Embeds: &embeds, Components: &components}); editErr != nil {
 		log.Printf("Не удалось обновить статус: %v", editErr)
 	}

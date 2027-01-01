@@ -73,6 +73,7 @@ func (b *Bot) handleCreateContainer(s *discordgo.Session, i *discordgo.Interacti
 		values[option.Name] = strings.TrimSpace(option.StringValue())
 	}
 	var result string
+	var components []discordgo.MessageComponent
 	switch {
 	case values["loader"] == "":
 		result = "Ты не указал загрузчик"
@@ -95,9 +96,22 @@ func (b *Bot) handleCreateContainer(s *discordgo.Session, i *discordgo.Interacti
 			result = err.Error()
 		} else {
 			result = fmt.Sprintf("Контейнер %s создан. Порт: %d", values["name"], port)
+			status, err := b.service.GetStatus(ctx, values["name"])
+			if err != nil {
+				log.Printf("Не удалось получить статус созданного контейнера: %v", err)
+				result += ". Не удалось добавить кнопку запуска"
+			} else if status.ID == "" {
+				result += ". Не удалось добавить кнопку запуска"
+			} else {
+				components = statusButtons(status)
+			}
 		}
 	}
-	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &result}); err != nil {
+	edit := &discordgo.WebhookEdit{Content: &result}
+	if components != nil {
+		edit.Components = &components
+	}
+	if _, err := s.InteractionResponseEdit(i.Interaction, edit); err != nil {
 		log.Printf("Не удалось отправить результат создания: %v", err)
 	}
 }

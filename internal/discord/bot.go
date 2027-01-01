@@ -28,7 +28,13 @@ func New(token string, srv *service.ServerService, guildID string, adminRoleID s
 		return &Bot{}, fmt.Errorf("Не удалось создать бота: %v", err)
 	}
 
-	return &Bot{session: session, service: srv, guildID: guildID, adminRoleID: adminRoleID, commands: InitCommand()}, nil
+	return &Bot{
+		session:     session,
+		service:     srv,
+		guildID:     guildID,
+		adminRoleID: adminRoleID,
+		commands:    InitCommand(),
+	}, nil
 }
 
 func (b *Bot) Start() error {
@@ -51,7 +57,9 @@ func (b *Bot) Start() error {
 		go func(loader string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			if _, err := service.MinecraftVersions(ctx, loader); err != nil {
+
+			_, err := service.MinecraftVersions(ctx, loader)
+			if err != nil {
 				log.Printf("Не удалось получить версии %s: %v", loader, err)
 			}
 		}(loader)

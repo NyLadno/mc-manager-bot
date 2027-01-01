@@ -27,14 +27,18 @@ func TestCreateContainer(t *testing.T) {
 				Name   string
 				Labels map[string]string
 			}
-			if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+			err := json.NewDecoder(r.Body).Decode(&data)
+			if err != nil {
 				t.Error(err)
 			}
 			if data.Name != "mc-data-game" || data.Labels[managedLabel] != managedLabelValue || data.Labels["mc-bot-creation"] == "" {
 				t.Errorf("неверные настройки тома: %+v", data)
 			}
 			volumeLabels = data.Labels
-			json.NewEncoder(w).Encode(map[string]any{"Name": data.Name, "Labels": data.Labels})
+			json.NewEncoder(w).Encode(map[string]any{
+				"Name":   data.Name,
+				"Labels": data.Labels,
+			})
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/volumes/mc-data-game"):
 			volumeRemoved = true
 			w.WriteHeader(http.StatusNoContent)
@@ -47,13 +51,17 @@ func TestCreateContainer(t *testing.T) {
 			fmt.Fprint(w, `[]`)
 		case strings.HasSuffix(r.URL.Path, "/containers/create"):
 			var data map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+			err := json.NewDecoder(r.Body).Decode(&data)
+			if err != nil {
 				t.Error(err)
 			}
 			created = append(created, struct {
 				Name   string
 				Config map[string]any
-			}{r.URL.Query().Get("name"), data})
+			}{
+				r.URL.Query().Get("name"),
+				data,
+			})
 			fmt.Fprintf(w, `{"Id":"%d","Warnings":[]}`, len(created))
 		case strings.HasSuffix(r.URL.Path, "/start"):
 			w.WriteHeader(http.StatusNoContent)
@@ -75,7 +83,9 @@ func TestCreateContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	port, err := (&Client{cli: cli}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
+	port, err := (&Client{
+		cli: cli,
+	}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,15 +104,23 @@ func TestCreateContainer(t *testing.T) {
 		if !ok || len(binds) != 1 || binds[0] != "mc-data-game:/data" {
 			t.Errorf("неверное подключение тома: %v", host["Binds"])
 		}
-		if from, ok := host["VolumesFrom"].([]any); ok && len(from) > 0 {
+		from, ok := host["VolumesFrom"].([]any)
+		if ok && len(from) > 0 {
 			t.Errorf("используется VolumesFrom: %v", from)
 		}
-		if volumes, ok := item.Config["Volumes"].(map[string]any); ok && len(volumes) > 0 {
+		volumes, ok := item.Config["Volumes"].(map[string]any)
+		if ok && len(volumes) > 0 {
 			t.Errorf("создан анонимный том: %v", volumes)
 		}
 	}
 	data, _ := json.Marshal(created)
-	for _, value := range []string{"managed-by", "mc-bot", "EULA=TRUE", "FORGE_VERSION=latest", "SETUP_ONLY=TRUE"} {
+	for _, value := range []string{
+		"managed-by",
+		"mc-bot",
+		"EULA=TRUE",
+		"FORGE_VERSION=latest",
+		"SETUP_ONLY=TRUE",
+	} {
 		if !strings.Contains(string(data), value) {
 			t.Errorf("не найдено %s в настройках контейнеров", value)
 		}
@@ -122,13 +140,20 @@ func TestCreateInstallerError(t *testing.T) {
 				Name   string
 				Labels map[string]string
 			}
-			if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+			err := json.NewDecoder(r.Body).Decode(&data)
+			if err != nil {
 				t.Error(err)
 			}
 			volumeLabels = data.Labels
-			json.NewEncoder(w).Encode(map[string]any{"Name": data.Name, "Labels": data.Labels})
+			json.NewEncoder(w).Encode(map[string]any{
+				"Name":   data.Name,
+				"Labels": data.Labels,
+			})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/volumes/mc-data-game"):
-			json.NewEncoder(w).Encode(map[string]any{"Name": "mc-data-game", "Labels": volumeLabels})
+			json.NewEncoder(w).Encode(map[string]any{
+				"Name":   "mc-data-game",
+				"Labels": volumeLabels,
+			})
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/volumes/mc-data-game"):
 			volumeRemoved = r.URL.Query().Get("force") == "1"
 			w.WriteHeader(http.StatusNoContent)
@@ -162,7 +187,9 @@ func TestCreateInstallerError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cli.Close()
-	_, err = (&Client{cli: cli}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
+	_, err = (&Client{
+		cli: cli,
+	}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
 	if err == nil || !strings.Contains(err.Error(), "отдал 403") || !strings.Contains(err.Error(), "VPN") {
 		t.Fatalf("ошибка: %v", err)
 	}
@@ -172,15 +199,42 @@ func TestCreateInstallerError(t *testing.T) {
 }
 
 func TestInstallerError(t *testing.T) {
-	for _, tc := range []struct{ log, want string }{
-		{"download: HTTP status \x1b[31m403\x1b[0m Forbidden", "отдал 403"},
-		{"HTTP/1.1 503 Service Unavailable", "отдал 503"},
-		{"status 404 Not Found", "Нет версии FORGE 1.17.1"},
-		{"connection refused", "проверь сеть или включи VPN"},
-		{"request timeout", "проверь сеть или включи VPN"},
-		{"no such host", "проверь сеть или включи VPN"},
-		{"unexpected EOF", "проверь сеть или включи VPN"},
-		{"HTTP status 400", ""},
+	for _, tc := range []struct {
+		log  string
+		want string
+	}{
+		{
+			"download: HTTP status \x1b[31m403\x1b[0m Forbidden",
+			"отдал 403",
+		},
+		{
+			"HTTP/1.1 503 Service Unavailable",
+			"отдал 503",
+		},
+		{
+			"status 404 Not Found",
+			"Нет версии FORGE 1.17.1",
+		},
+		{
+			"connection refused",
+			"проверь сеть или включи VPN",
+		},
+		{
+			"request timeout",
+			"проверь сеть или включи VPN",
+		},
+		{
+			"no such host",
+			"проверь сеть или включи VPN",
+		},
+		{
+			"unexpected EOF",
+			"проверь сеть или включи VPN",
+		},
+		{
+			"HTTP status 400",
+			"",
+		},
 	} {
 		err := installerError(tc.log, "FORGE", "1.17.1")
 		if tc.want == "" {
@@ -203,10 +257,26 @@ func TestCreateVolumeCleanup(t *testing.T) {
 		wantSetupRemoved  bool
 		wantVolumeRemoved bool
 	}{
-		{name: "том уже существует", existing: true},
-		{name: "ошибка создания setup", failSetupCreate: true, wantVolumeRemoved: true},
-		{name: "ошибка создания сервера", failFinalCreate: true, wantSetupRemoved: true, wantVolumeRemoved: true},
-		{name: "том заменён", failSetupCreate: true, replaceVolume: true},
+		{
+			name:     "том уже существует",
+			existing: true,
+		},
+		{
+			name:              "ошибка создания setup",
+			failSetupCreate:   true,
+			wantVolumeRemoved: true,
+		},
+		{
+			name:              "ошибка создания сервера",
+			failFinalCreate:   true,
+			wantSetupRemoved:  true,
+			wantVolumeRemoved: true,
+		},
+		{
+			name:            "том заменён",
+			failSetupCreate: true,
+			replaceVolume:   true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var labels map[string]string
@@ -227,19 +297,31 @@ func TestCreateVolumeCleanup(t *testing.T) {
 						Name   string
 						Labels map[string]string
 					}
-					if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+					err := json.NewDecoder(r.Body).Decode(&data)
+					if err != nil {
 						t.Error(err)
 					}
 					labels = data.Labels
 					if tc.existing {
-						labels = map[string]string{"managed-by": "mc-bot"}
+						labels = map[string]string{
+							"managed-by": "mc-bot",
+						}
 					}
-					json.NewEncoder(w).Encode(map[string]any{"Name": data.Name, "Labels": labels})
+					json.NewEncoder(w).Encode(map[string]any{
+						"Name":   data.Name,
+						"Labels": labels,
+					})
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/volumes/mc-data-game"):
 					if tc.replaceVolume {
-						labels = map[string]string{"managed-by": "mc-bot", "mc-bot-creation": "other"}
+						labels = map[string]string{
+							"managed-by":      "mc-bot",
+							"mc-bot-creation": "other",
+						}
 					}
-					json.NewEncoder(w).Encode(map[string]any{"Name": "mc-data-game", "Labels": labels})
+					json.NewEncoder(w).Encode(map[string]any{
+						"Name":   "mc-data-game",
+						"Labels": labels,
+					})
 				case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/volumes/mc-data-game"):
 					volumeRemoved = r.URL.Query().Get("force") == "1"
 					w.WriteHeader(http.StatusNoContent)
@@ -269,7 +351,9 @@ func TestCreateVolumeCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer cli.Close()
-			_, err = (&Client{cli: cli}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
+			_, err = (&Client{
+				cli: cli,
+			}).Create(context.Background(), "FORGE", "1.12.2", "game", 8)
 			if err == nil {
 				t.Fatal("ожидалась ошибка")
 			}

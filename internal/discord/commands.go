@@ -12,11 +12,36 @@ func InitCommand() []*discordgo.ApplicationCommand {
 	}
 
 	createOptions := []*discordgo.ApplicationCommandOption{
-		{Type: discordgo.ApplicationCommandOptionString, Name: "loader", Description: "Выбери загрузчик", Choices: []*discordgo.ApplicationCommandOptionChoice{
-			{Name: "Vanilla", Value: "VANILLA"}, {Name: "Forge", Value: "FORGE"}, {Name: "Fabric", Value: "FABRIC"},
-		}},
-		{Type: discordgo.ApplicationCommandOptionString, Name: "version", Description: "Выбери версию Minecraft", Autocomplete: true},
-		{Type: discordgo.ApplicationCommandOptionString, Name: "name", Description: "Имя контейнера"},
+		{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        "loader",
+			Description: "Выбери загрузчик",
+			Choices: []*discordgo.ApplicationCommandOptionChoice{
+				{
+					Name:  "Vanilla",
+					Value: "VANILLA",
+				},
+				{
+					Name:  "Forge",
+					Value: "FORGE",
+				},
+				{
+					Name:  "Fabric",
+					Value: "FABRIC",
+				},
+			},
+		},
+		{
+			Type:         discordgo.ApplicationCommandOptionString,
+			Name:         "version",
+			Description:  "Выбери версию Minecraft",
+			Autocomplete: true,
+		},
+		{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        "name",
+			Description: "Имя контейнера",
+		},
 	}
 
 	return []*discordgo.ApplicationCommand{

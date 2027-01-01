@@ -258,14 +258,27 @@ func statusButtons(status domain.ServerStatus) []discordgo.MessageComponent {
 		id = id[:12]
 	}
 	buttons := []discordgo.MessageComponent{
-		discordgo.Button{Label: "Запустить", Style: discordgo.SuccessButton, CustomID: "status:start:" + id},
+		discordgo.Button{
+			Label:    "Запустить",
+			Style:    discordgo.SuccessButton,
+			CustomID: "status:start:" + id,
+		},
 	}
 	if status.IsRunning {
 		buttons = []discordgo.MessageComponent{
-			discordgo.Button{Label: "Остановить", Style: discordgo.DangerButton, CustomID: "status:stop:" + id},
+			discordgo.Button{
+				Label:    "Остановить",
+				Style:    discordgo.DangerButton,
+				CustomID: "status:stop:" + id,
+			},
 		}
 	}
-	return []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
+
+	return []discordgo.MessageComponent{
+		discordgo.ActionsRow{
+			Components: buttons,
+		},
+	}
 }
 
 func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -276,14 +289,17 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	if (parts[1] == "start" || parts[1] == "stop") && !allowServerControl(s, i) {
 		return
 	}
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{Type: discordgo.InteractionResponseDeferredMessageUpdate}); err != nil {
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	})
+	if err != nil {
 		log.Printf("Не удалось подтвердить нажатие кнопки: %v", err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
 	name := parts[2]
-	_, err := b.service.GetStatus(ctx, name)
+	_, err = b.service.GetStatus(ctx, name)
 	found := err == nil
 	if err == nil {
 		switch parts[1] {
@@ -294,7 +310,12 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 		}
 	}
 	if err != nil {
-		_, sendErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Flags: discordgo.MessageFlagsEphemeral, Embeds: []*discordgo.MessageEmbed{errorEmbed("Не удалось выполнить действие", err)}})
+		_, sendErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+			Flags: discordgo.MessageFlagsEphemeral,
+			Embeds: []*discordgo.MessageEmbed{
+				errorEmbed("Не удалось выполнить действие", err),
+			},
+		})
 		if sendErr != nil {
 			log.Printf("Не удалось сообщить об ошибке: %v", sendErr)
 		}
@@ -304,7 +325,12 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 	}
 	status, statusErr := b.service.GetStatus(ctx, name)
 	if statusErr != nil {
-		_, sendErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{Flags: discordgo.MessageFlagsEphemeral, Embeds: []*discordgo.MessageEmbed{errorEmbed("Ошибка проверки статуса", statusErr)}})
+		_, sendErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+			Flags: discordgo.MessageFlagsEphemeral,
+			Embeds: []*discordgo.MessageEmbed{
+				errorEmbed("Ошибка проверки статуса", statusErr),
+			},
+		})
 		if sendErr != nil {
 			log.Printf("Не удалось сообщить об ошибке статуса: %v", sendErr)
 		}
@@ -319,23 +345,34 @@ func (b *Bot) handleStatusButton(s *discordgo.Session, i *discordgo.InteractionC
 		})
 		if sendErr != nil {
 			log.Printf("Не удалось отправить карточку статуса: %v", sendErr)
-			if _, followupErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+			_, followupErr := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
 				Flags:   discordgo.MessageFlagsEphemeral,
 				Content: "Не удалось отправить карточку статуса в канал",
-			}); followupErr != nil {
+			})
+			if followupErr != nil {
 				log.Printf("Не удалось сообщить об ошибке: %v", followupErr)
 			}
-		} else if message != nil && message.ID != "" && message.ChannelID != "" {
+		}
+
+		if sendErr == nil && message != nil && message.ID != "" && message.ChannelID != "" {
 			b.updateStatusCard(s, message.ChannelID, message.ID, status)
 			content := i.Message.Content + "\nСтатус сервера отправлен в канал."
 			empty := []discordgo.MessageComponent{}
-			if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &content, Components: &empty}); editErr != nil {
+			_, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+				Content:    &content,
+				Components: &empty,
+			})
+			if editErr != nil {
 				log.Printf("Не удалось обновить ответ: %v", editErr)
 			}
 			return
 		}
 	}
-	if _, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Embeds: &embeds, Components: &components}); editErr != nil {
+	_, editErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+		Embeds:     &embeds,
+		Components: &components,
+	})
+	if editErr != nil {
 		log.Printf("Не удалось обновить статус: %v", editErr)
 	}
 }

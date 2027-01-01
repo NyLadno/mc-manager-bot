@@ -27,51 +27,70 @@ func (b *Bot) handleVersionAutocomplete(s *discordgo.Session, i *discordgo.Inter
 				typed = strings.ToLower(option.StringValue())
 			}
 		}
+
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		versions, err := service.MinecraftVersions(ctx, loader)
 		if err != nil {
 			log.Printf("Не удалось получить версии Minecraft: %v", err)
 		}
+
 		for _, version := range versions {
 			if !strings.Contains(strings.ToLower(version), typed) {
 				continue
 			}
-			choices = append(choices, &discordgo.ApplicationCommandOptionChoice{Name: version, Value: version})
+			choices = append(choices, &discordgo.ApplicationCommandOptionChoice{
+				Name:  version,
+				Value: version,
+			})
 			if len(choices) == 25 {
 				break
 			}
 		}
 	}
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionApplicationCommandAutocompleteResult,
-		Data: &discordgo.InteractionResponseData{Choices: choices},
-	}); err != nil {
+		Data: &discordgo.InteractionResponseData{
+			Choices: choices,
+		},
+	})
+	if err != nil {
 		log.Printf("Не удалось отправить версии Minecraft: %v", err)
 	}
 }
 
 func (b *Bot) handleCreateContainer(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	if b.adminRoleID == "" || i.Member == nil || !slices.Contains(i.Member.Roles, b.adminRoleID) {
-		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral, Content: "Команда доступна только администратору"},
-		}); err != nil {
+			Data: &discordgo.InteractionResponseData{
+				Flags:   discordgo.MessageFlagsEphemeral,
+				Content: "Команда доступна только администратору",
+			},
+		})
+		if err != nil {
 			log.Printf("Не удалось отправить отказ: %v", err)
 		}
 		return
 	}
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
-		Data: &discordgo.InteractionResponseData{Flags: discordgo.MessageFlagsEphemeral},
-	}); err != nil {
+		Data: &discordgo.InteractionResponseData{
+			Flags: discordgo.MessageFlagsEphemeral,
+		},
+	})
+	if err != nil {
 		log.Printf("Не удалось ответить на команду: %v", err)
 		return
 	}
+
 	values := map[string]string{}
 	for _, option := range i.ApplicationCommandData().Options {
 		values[option.Name] = strings.TrimSpace(option.StringValue())
 	}
+
 	var result string
 	var components []discordgo.MessageComponent
 	switch {
@@ -88,30 +107,50 @@ func (b *Bot) handleCreateContainer(s *discordgo.Session, i *discordgo.Interacti
 	default:
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		if err := service.CheckMinecraftVersion(ctx, values["loader"], values["version"]); err != nil {
+
+		err := service.CheckMinecraftVersion(ctx, values["loader"], values["version"])
+		if err != nil {
 			result = err.Error()
-		} else if java, err := service.MinecraftJavaVersion(ctx, values["loader"], values["version"]); err != nil {
-			result = err.Error()
-		} else if port, err := b.service.CreateServer(ctx, values["loader"], values["version"], values["name"], java); err != nil {
-			result = err.Error()
-		} else {
-			result = fmt.Sprintf("Контейнер %s создан. Порт: %d", values["name"], port)
-			status, err := b.service.GetStatus(ctx, values["name"])
-			if err != nil {
-				log.Printf("Не удалось получить статус созданного контейнера: %v", err)
-				result += ". Не удалось добавить кнопку запуска"
-			} else if status.ID == "" {
-				result += ". Не удалось добавить кнопку запуска"
-			} else {
-				components = statusButtons(status)
-			}
+			break
 		}
+
+		java, err := service.MinecraftJavaVersion(ctx, values["loader"], values["version"])
+		if err != nil {
+			result = err.Error()
+			break
+		}
+
+		port, err := b.service.CreateServer(ctx, values["loader"], values["version"], values["name"], java)
+		if err != nil {
+			result = err.Error()
+			break
+		}
+
+		result = fmt.Sprintf("Контейнер %s создан. Порт: %d", values["name"], port)
+		status, err := b.service.GetStatus(ctx, values["name"])
+		if err != nil {
+			log.Printf("Не удалось получить статус созданного контейнера: %v", err)
+			result += ". Не удалось добавить кнопку запуска"
+			break
+		}
+
+		if status.ID == "" {
+			result += ". Не удалось добавить кнопку запуска"
+			break
+		}
+
+		components = statusButtons(status)
 	}
-	edit := &discordgo.WebhookEdit{Content: &result}
+
+	edit := &discordgo.WebhookEdit{
+		Content: &result,
+	}
 	if components != nil {
 		edit.Components = &components
 	}
-	if _, err := s.InteractionResponseEdit(i.Interaction, edit); err != nil {
+
+	_, err = s.InteractionResponseEdit(i.Interaction, edit)
+	if err != nil {
 		log.Printf("Не удалось отправить результат создания: %v", err)
 	}
 }
